@@ -297,6 +297,27 @@
   .recipe-row .on { color: #57704F; font-weight: 600; }
   .r-title { font-family: var(--display); font-weight: 400; font-size: 34px; line-height: 1.05; margin: 22px 0 6px; color: var(--cobalt-deep); }
   .r-meta { font-size: 13px; color: #6A7885; margin: 0; }
+  .week-head { margin: 18px 0 0; }
+  .week-head .r-title { margin-top: 4px; }
+  .week-notes { font-size: 13px; color: #44525F; margin: 8px 0 0; white-space: pre-line; }
+  .day { margin-top: 26px; }
+  .day.today .sec-head h2::after { content: ' · Today'; color: var(--cobalt); }
+  .meal {
+    display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: baseline; width: 100%;
+    text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline);
+    padding: 12px 2px; font-family: var(--body); color: var(--ink);
+  }
+  button.meal { cursor: pointer; }
+  .meal .slot { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600; color: #6A7885; }
+  .meal .mt { font-size: 16px; }
+  button.meal .mt { color: var(--cobalt-deep); text-decoration: underline; text-decoration-color: var(--hairline); text-underline-offset: 3px; }
+  .meal .mm { display: block; font-size: 12px; color: #6A7885; margin-top: 3px; }
+  .meal .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 2px; background: #EAF0F6; color: var(--cobalt-deep); margin-right: 6px; }
+  .meal .tag.left { background: #EEF2EA; color: #44613F; }
+  .r-notes { font-size: 14px; color: #44525F; margin: 10px 0 0; white-space: pre-line; }
+  textarea.field { min-height: 140px; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 13px; }
+  .imp-sum { margin: 0; padding-left: 18px; }
+  .imp-sum li { margin: 4px 0; }
   .r-actions { display: flex; gap: 4px; margin: 8px 0 0 -14px; }
   .group-head { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--cobalt); font-weight: 600; margin: 18px 0 0; }
   .steps { padding-left: 22px; margin: 12px 0 0; }
@@ -355,6 +376,7 @@
   <div class="toolbar" id="toolbar">
     <button class="btn" id="editBtn" aria-pressed="false">Edit staples</button>
     <button class="btn" id="historyBtn">History</button>
+    <button class="btn" id="weekBtn">This week</button>
     <button class="btn" id="recipesBtn">Recipes</button>
     <button class="btn" id="dealsBtn">Deals</button>
     <span class="spacer"></span>
@@ -407,6 +429,13 @@
     <div id="recipesBody"></div>
   </div>
 
+  <div id="weekView" class="hidden">
+    <div class="hist-bar">
+      <button class="btn" id="importWeekBtn" type="button">Import week</button>
+    </div>
+    <div id="weekBody"></div>
+  </div>
+
   <div id="recipeView" class="hidden">
     <div id="recipeBody"></div>
   </div>
@@ -431,6 +460,7 @@
   <input type="file" accept="image/*" capture="environment" id="photoCam" hidden>
   <input type="file" accept="image/*" multiple id="photoMulti" hidden>
   <input type="file" accept="application/pdf,image/*" multiple id="adFile" hidden>
+  <input type="file" accept=".json,application/json,text/plain" id="weekFile" hidden>
 </div>
 
 <div class="dock">
@@ -501,6 +531,20 @@
   </div>
 </dialog>
 
+<dialog class="confirm" id="weekSheet">
+  <h3>Import a week</h3>
+  <p>Choose the week file that came with your meal plan, or paste its text below. You'll see what it adds before anything changes.</p>
+  <div class="sheet-btns">
+    <button class="complete" id="weekPick" type="button">Choose file</button>
+  </div>
+  <textarea class="field" id="weekText" placeholder='{ "format": "inventaire-week", … }' autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Week file text"></textarea>
+  <p class="r-check warn hidden" id="weekErr"></p>
+  <div class="dialog-actions">
+    <button class="btn quiet" id="weekCancel" type="button">Cancel</button>
+    <button class="btn" id="weekGo" type="button">Import pasted text</button>
+  </div>
+</dialog>
+
 <script src="suggest.js"></script>
 <script src="claude.js"></script>
 <script src="receipt.js"></script>
@@ -508,6 +552,7 @@
 <script src="pantry.js"></script>
 <script src="search.js"></script>
 <script src="deals.js"></script>
+<script src="plan.js"></script>
 
 <script>
 const KEY = 'kitchen-inventory-v1';
@@ -525,13 +570,13 @@ const SEED = [
   ["Household", ["Dish soap","Sponges","Paper towels","Trash bags","Dishwasher pods","Laundry detergent","Foil","Parchment paper","Zip bags"]]
 ];
 
-let state = null, mode = 'inventory', draft = null, rdraft = null, fdraft = null, openRecipeId = null, picks = null;
+let state = null, mode = 'inventory', draft = null, rdraft = null, fdraft = null, openRecipeId = null, picks = null, recipeFrom = 'recipes';
 const DRAFT_KEY = 'inventaire-receipt-draft';
 const RDRAFT_KEY = 'inventaire-recipe-draft';
 const money = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 
 function freshState() {
-  return { sections: SEED.map(([name, items]) => ({ name, items: items.slice() })), needed: {}, got: {}, history: [], wildAdded: {}, receiptMap: {}, recipes: [], ingredientMap: {}, listFor: {}, fridgeMap: {}, ads: {}, dealStores: ['daves', 'marketbasket'], customStores: [], adAuto: true, adTried: {} };
+  return { sections: SEED.map(([name, items]) => ({ name, items: items.slice() })), needed: {}, got: {}, history: [], wildAdded: {}, receiptMap: {}, recipes: [], ingredientMap: {}, listFor: {}, fridgeMap: {}, ads: {}, dealStores: ['daves', 'marketbasket'], customStores: [], adAuto: true, adTried: {}, week: null };
 }
 
 function load() {
@@ -561,6 +606,7 @@ function normalize(s) {
   s.customStores = Array.isArray(s.customStores) ? s.customStores : [];
   s.adAuto = s.adAuto !== false;
   s.adTried = s.adTried || {};
+  s.week = s.week && Array.isArray(s.week.days) ? s.week : null;
   return s;
 }
 
@@ -1349,7 +1395,7 @@ document.getElementById('keyBtn').onclick = () => openKeySheet();
 document.getElementById('cancelBtn').onclick = () => {
   if (mode === 'receipt') return cancelReceipt();
   if (mode === 'recipeEdit') return cancelRecipeEdit();
-  if (mode === 'recipe') return setMode('recipes');
+  if (mode === 'recipe') return setMode(recipeFrom);
   if (mode === 'fridge') return cancelFridge();
 };
 
@@ -1534,6 +1580,7 @@ function saveRecipe() {
     ingredients: rdraft.ingredients.map(i => ({ ...i, name: String(i.name).trim() })),
     steps: rdraft.steps
   };
+  if (rdraft.notes) recipe.notes = rdraft.notes;
   const idx = state.recipes.findIndex(r => r.id === recipe.id);
   if (idx >= 0) { recipe.added = state.recipes[idx].added; recipe.lastUsed = state.recipes[idx].lastUsed; state.recipes[idx] = recipe; }
   else { recipe.added = Date.now(); state.recipes.push(recipe); }
@@ -1584,7 +1631,7 @@ function renderRecipes() {
       if (r.servings) meta.push('Serves ' + r.servings);
       b.innerHTML = `<span class="t">${esc(r.title)}</span><span class="m">${esc(meta.join(' · '))}`
         + (onList ? ` · <span class="on">${plural(onList, 'item')} on your list</span>` : '') + `</span>`;
-      b.onclick = () => openRecipe(r.id);
+      b.onclick = () => { recipeFrom = 'recipes'; openRecipe(r.id); };
       body.appendChild(b);
     });
 }
@@ -1615,6 +1662,7 @@ function renderRecipe() {
   body.innerHTML = `
     <h2 class="r-title">${esc(r.title)}</h2>
     ${meta.length ? `<p class="r-meta">${esc(meta.join(' · '))}</p>` : ''}
+    ${r.notes ? `<p class="r-notes">${esc(r.notes)}</p>` : ''}
     <div class="r-actions">
       <button class="btn quiet" id="rEdit" type="button">Edit</button>
       <button class="btn quiet" id="rDelete" type="button">Delete</button>
@@ -1688,12 +1736,182 @@ function addRecipeToList() {
   });
   r.lastUsed = Date.now();
   save();
-  setMode('recipes');
+  setMode(recipeFrom);
   toast(`Added ${plural(merged.size, 'item')} for ${r.title}`, {
     label: 'Undo',
     fn: () => { state = normalize(JSON.parse(before)); save(); openRecipe(r.id); }
   });
 }
+
+// ---------- This week (imported meal plan) ----------
+
+// Where a grocery line goes: one of your staples if it is one (or you've
+// matched that ingredient to one before), else a one-off in its section.
+function weekItemFor(g) {
+  const mem = state.ingredientMap[ingKey(g.name)];
+  const staple = findStaple(g.match) || findStaple(g.name)
+    || (mem && mem.choice === 'staple' ? findStaple(mem.staple) : null)
+    || (mem && mem.name ? findStaple(mem.name) : null);
+  if (staple) return { name: staple, section: stapleSection(staple), isNew: false };
+  const want = String(g.section || '').toLowerCase();
+  const sec = state.sections.find(x => x.name.toLowerCase() === want)
+    || (mem && state.sections.find(x => x.name === mem.section))
+    || state.sections.find(x => x.name === 'Pantry') || state.sections[0];
+  return { name: g.name, section: sec.name, isNew: true };
+}
+
+// Applies a parsed week to the current state and says what changed.
+function applyWeek(plan) {
+  const stats = { listed: 0, newOnes: 0, already: 0, added: [], updated: [] };
+  const touched = new Set();
+  plan.recipes.forEach(pr => {
+    const d = rdraftFrom(pr);
+    const recipe = { title: pr.title, servings: pr.servings, source: pr.source, ingredients: d.ingredients, steps: d.steps };
+    if (pr.notes) recipe.notes = pr.notes;
+    const ex = state.recipes.find(r => Plan.keyOf(r.title) === Plan.keyOf(pr.title));
+    if (ex) {
+      Object.assign(ex, recipe);
+      if (!pr.notes) delete ex.notes;
+      stats.updated.push(pr.title);
+    } else {
+      recipe.id = Date.now().toString(36) + state.recipes.length;
+      recipe.added = Date.now();
+      state.recipes.push(recipe);
+      stats.added.push(pr.title);
+    }
+  });
+  plan.groceries.forEach(g => {
+    const it = weekItemFor(g);
+    if (it.isNew && !touched.has(it.name)) {
+      if (!stapleSection(it.name)) {
+        state.sections.find(x => x.name === it.section).items.push(it.name);
+        state.wildAdded[it.name] = true;
+      }
+      stats.newOnes++;
+    }
+    if (state.needed[it.name] && !touched.has(it.name)) stats.already++;
+    state.needed[it.name] = true;
+    delete state.got[it.name];
+    const sameName = it.name.toLowerCase() === g.name.toLowerCase();
+    const label = sameName ? '' : g.name.charAt(0).toLowerCase() + g.name.slice(1);
+    const amount = [g.qty, label].filter(Boolean).join(' ') + (g.note ? ` (${g.note})` : '');
+    const forWhat = g.for.length ? g.for.join(', ') : plan.title;
+    // Re-importing a week replaces its earlier notes rather than doubling them.
+    let notes = state.listFor[it.name] || [];
+    if (!touched.has(it.name)) { notes = notes.filter(n => n.week !== plan.title); touched.add(it.name); }
+    const ex = notes.find(n => n.week === plan.title && n.recipe === forWhat);
+    if (ex) ex.amount = [ex.amount, amount].filter(Boolean).join(' + ');
+    else notes.push({ recipe: forWhat, amount, week: plan.title });
+    state.listFor[it.name] = notes;
+  });
+  stats.listed = touched.size;
+  if (plan.days.length) {
+    state.week = { title: plan.title, start: plan.start, notes: plan.notes, days: plan.days, importedAt: Date.now() };
+  }
+  return stats;
+}
+
+function openWeekSheet() {
+  const d = document.getElementById('weekSheet');
+  const err = document.getElementById('weekErr');
+  err.classList.add('hidden');
+  document.getElementById('weekText').value = '';
+  document.getElementById('weekPick').onclick = () => { const f = document.getElementById('weekFile'); f.value = ''; f.click(); };
+  document.getElementById('weekGo').onclick = () => importWeekText(document.getElementById('weekText').value);
+  document.getElementById('weekCancel').onclick = () => d.close();
+  d.showModal();
+}
+
+async function importWeekText(text) {
+  const sheet = document.getElementById('weekSheet');
+  const err = document.getElementById('weekErr');
+  let plan;
+  try { plan = Plan.parse(text); }
+  catch (e) {
+    const msg = e instanceof Plan.PlanError ? e.message : "Couldn't read that week file.";
+    if (sheet.open) { err.textContent = msg; err.classList.remove('hidden'); } else toast(msg);
+    return;
+  }
+  sheet.close();
+  const before = JSON.stringify(state);
+  const stats = applyWeek(plan);              // dry run on the live state…
+  state = normalize(JSON.parse(before));      // …then put it back until confirmed
+  const range = Plan.dateRange(plan);
+  const lines = [];
+  if (stats.listed) lines.push(`Puts ${plural(stats.listed, 'item')} on your shopping list`
+    + (stats.newOnes ? ` (${stats.newOnes} as one-offs that aren't staples)` : '')
+    + (stats.already ? `. ${stats.already} ${stats.already === 1 ? 'was' : 'were'} already on it` : '') + '.');
+  if (stats.added.length) lines.push(`Adds ${plural(stats.added.length, 'recipe')}: ${stats.added.join(', ')}.`);
+  if (stats.updated.length) lines.push(`Updates ${plural(stats.updated.length, 'recipe')} you already have: ${stats.updated.join(', ')}.`);
+  if (plan.days.length) lines.push(`Shows ${plan.title}${range ? ` (${range})` : ''} under This week`
+    + (state.week && state.week.title !== plan.title ? `, replacing ${state.week.title}` : '') + '.');
+  const ok = await confirmSheet({
+    title: `Import ${plan.title}?`,
+    body: `<ul class="imp-sum">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul><p>Anything already on your list stays there.</p>`,
+    yes: 'Import'
+  });
+  if (!ok) return;
+  applyWeek(plan);
+  save();
+  setMode(plan.days.length ? 'week' : 'list');
+  toast(`${plan.title} imported`, {
+    label: 'Undo',
+    fn: () => { state = normalize(JSON.parse(before)); save(); setMode('week'); }
+  });
+}
+
+document.getElementById('weekFile').onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try { await importWeekText(await f.text()); }
+  catch (err) { toast("Couldn't open that file"); }
+};
+
+function localISO(t) {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function renderWeek() {
+  const body = document.getElementById('weekBody');
+  const w = state.week;
+  if (!w) {
+    body.innerHTML = `<div class="empty">
+      <p class="big">No week planned yet.</p>
+      <p>Tap Import week and choose the week file from your meal plan. Its groceries go on your list, its recipes go in Recipes, and each day's meals show here.</p></div>`;
+    return;
+  }
+  const range = Plan.dateRange(w);
+  const today = localISO(Date.now());
+  body.innerHTML = `<div class="week-head"><h2 class="r-title">${esc(w.title)}</h2>`
+    + (range ? `<p class="r-meta">${esc(range)}</p>` : '')
+    + (w.notes ? `<p class="week-notes">${esc(w.notes)}</p>` : '') + `</div>`;
+  w.days.forEach(day => {
+    const box = document.createElement('section');
+    box.className = 'day' + (day.date === today ? ' today' : '');
+    const dateText = /^\d{4}-\d{2}-\d{2}$/.test(day.date)
+      ? new Date(day.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+    box.innerHTML = `<div class="sec-head"><h2>${esc(day.day || dateText)}</h2>${day.day && dateText ? `<span class="sec-count">${esc(dateText)}</span>` : ''}</div>`;
+    day.meals.forEach(m => {
+      const r = m.recipe && state.recipes.find(x => Plan.keyOf(x.title) === Plan.keyOf(m.recipe));
+      const el = document.createElement(r ? 'button' : 'div');
+      el.className = 'meal';
+      if (r) el.type = 'button';
+      const tags = [];
+      if (m.leftovers) tags.push('<span class="tag left">Leftovers</span>');
+      else if (m.cook) tags.push(`<span class="tag">${esc(m.cook)} cooks</span>`);
+      const meta = [m.who, m.note].filter(Boolean).join(' · ');
+      el.innerHTML = `<span class="slot">${esc(m.slot)}</span><span><span class="mt">${esc(m.title)}</span>`
+        + (tags.length || meta ? `<span class="mm">${tags.join('')}${esc(meta)}</span>` : '') + `</span>`;
+      if (r) el.onclick = () => { recipeFrom = 'week'; openRecipe(r.id); };
+      box.appendChild(el);
+    });
+    body.appendChild(box);
+  });
+}
+
+document.getElementById('weekBtn').onclick = () => setMode('week');
+document.getElementById('importWeekBtn').onclick = openWeekSheet;
 
 document.getElementById('recipesBtn').onclick = () => setMode('recipes');
 document.getElementById('scanRecipeBtn').onclick = scanRecipe;
@@ -2191,7 +2409,7 @@ function updateDock() {
   } else if (mode === 'recipeEdit') {
     btn.textContent = 'Save recipe';
     copy.classList.add('hidden');
-  } else if (mode === 'recipes' || mode === 'deals') {
+  } else if (mode === 'recipes' || mode === 'deals' || mode === 'week') {
     btn.textContent = n ? `Show shopping list · ${n}` : 'Back to inventory';
     copy.classList.add('hidden');
   } else if (mode === 'inventory') {
@@ -2220,11 +2438,13 @@ function setMode(next) {
   document.getElementById('recipeEditView').classList.toggle('hidden', mode !== 'recipeEdit');
   document.getElementById('fridgeView').classList.toggle('hidden', mode !== 'fridge');
   document.getElementById('dealsView').classList.toggle('hidden', mode !== 'deals');
+  document.getElementById('weekView').classList.toggle('hidden', mode !== 'week');
   document.getElementById('lede').textContent = {
     inventory: "Walk the fridge and pantry. Tap anything you're out of — it turns blue. The blue ones become your shopping list.",
     list: "Check things off as they go in the cart. When you're done, complete the trip.",
     history: "Your past trips. Suggestions learn from these.",
     receipt: "Check how each line was matched. Your choices are remembered for this store's next receipt.",
+    week: "The week's meals, day by day. Tap a meal to open its recipe.",
     recipes: "Pick a recipe to put what you need for it on your shopping list.",
     recipe: "Checked ingredients go on your list. Things you probably have are left unchecked. Tap to change.",
     recipeEdit: "Check how each ingredient was matched to your staples. Your choices are remembered for the next recipe.",
@@ -2238,6 +2458,7 @@ function setMode(next) {
   else if (mode === 'recipeEdit') renderRecipeEdit();
   else if (mode === 'fridge') renderFridge();
   else if (mode === 'deals') renderDeals();
+  else if (mode === 'week') renderWeek();
   else renderHistory();
   updateDock();
   window.scrollTo(0, 0);
@@ -2248,7 +2469,7 @@ document.getElementById('switchBtn').onclick = () => {
   if (mode === 'recipeEdit') return saveRecipe();
   if (mode === 'recipe') return addRecipeToList();
   if (mode === 'fridge') return saveFridge();
-  if (mode === 'recipes' || mode === 'deals') return setMode(neededCount() ? 'list' : 'inventory');
+  if (mode === 'recipes' || mode === 'deals' || mode === 'week') return setMode(neededCount() ? 'list' : 'inventory');
   setMode(mode === 'inventory' ? 'list' : 'inventory');
 };
 document.getElementById('historyBtn').onclick = () => setMode('history');
