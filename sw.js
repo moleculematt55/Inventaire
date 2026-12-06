@@ -1,4 +1,4 @@
-const CACHE = 'inventaire-v12';
+const CACHE = 'inventaire-v13';
 const CORE = [
   './',
   'index.html',
@@ -9,6 +9,7 @@ const CORE = [
   'pantry.js',
   'search.js',
   'deals.js',
+  'plan.js',
   'manifest.webmanifest',
   'icon-192.png',
   'apple-touch-icon.png',
